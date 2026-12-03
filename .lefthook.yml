@@ -1,0 +1,30 @@
+pre-commit:
+  parallel: true
+  commands:
+    block-env-secrets:
+      glob: ".env*"
+      run: |
+        for f in {staged_files}; do
+          case "$f" in
+            *.example|*.test) ;;
+            *) echo "ERROR: Refusing to commit secret env file: $f" && exit 1 ;;
+          esac
+        done
+    biome-check:
+      glob: "*.{js,ts,jsx,tsx,mjs,cjs,json,jsonc}"
+      run: |
+        if [ -f biome.json ] || [ -f biome.jsonc ]; then
+          npx --no-install biome check --staged --no-errors-on-unmatched {staged_files}
+        fi
+    ruff-check:
+      glob: "*.py"
+      run: |
+        if [ -f pyproject.toml ] && command -v ruff >/dev/null 2>&1; then
+          ruff check {staged_files}
+        fi
+    swiftlint:
+      glob: "*.swift"
+      run: |
+        if [ -f .swiftlint.yml ] && command -v swiftlint >/dev/null 2>&1; then
+          swiftlint lint --strict {staged_files}
+        fi
