@@ -18,7 +18,7 @@
   },
   "keywords": [],
   "author": "",
-  "license": "ISC",
+  "license": "UNLICENSED",
   "dependencies": {
     "@hono/node-server": "^1.18.2",
     "@sentry/node": "^10.62.0",
@@ -31,5 +31,6 @@
     "chokidar": "^5.0.0",
     "jsdom": "^29.0.2",
     "vitest": "^4.1.4"
-  }
+  },
+  "private": true
 }
