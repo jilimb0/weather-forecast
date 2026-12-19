@@ -43,8 +43,10 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request, { signal: AbortSignal.timeout(10_000) })
         .then((networkRes) => {
-          const copy = networkRes.clone();
-          caches.open(API_CACHE).then((cache) => cache.put(request, copy));
+          if (networkRes && networkRes.ok) {
+            const copy = networkRes.clone();
+            caches.open(API_CACHE).then((cache) => cache.put(request, copy));
+          }
           return networkRes;
         })
         .catch(() => caches.match(request)),
@@ -56,8 +58,10 @@ self.addEventListener("fetch", (event) => {
     caches.match(request).then((cached) => {
       if (cached) return cached;
       return fetch(request).then((networkRes) => {
-        const copy = networkRes.clone();
-        caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy));
+        if (networkRes && networkRes.ok) {
+          const copy = networkRes.clone();
+          caches.open(SHELL_CACHE).then((cache) => cache.put(request, copy));
+        }
         return networkRes;
       });
     }),
