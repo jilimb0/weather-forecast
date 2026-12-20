@@ -269,6 +269,89 @@ function normalizeWeatherPayload(currentData, forecastData, units = "metric") {
   };
 }
 
+function mapOpenMeteoWmo(code) {
+  if (code === 0) return { condition: "Clear", description: "clear sky", icon: "01d" };
+  if (code <= 3) return { condition: "Clouds", description: "partly cloudy", icon: "03d" };
+  if (code >= 51 && code <= 67) return { condition: "Rain", description: "rain", icon: "10d" };
+  if (code >= 71 && code <= 77) return { condition: "Snow", description: "snow", icon: "13d" };
+  if (code >= 80 && code <= 82) return { condition: "Rain", description: "showers", icon: "09d" };
+  if (code >= 95) return { condition: "Thunderstorm", description: "thunderstorm", icon: "11d" };
+  return { condition: "Clouds", description: "cloudy", icon: "04d" };
+}
+
+async function fetchOpenMeteoFallback({ lat, lon, units, fetchImpl }) {
+  const tempUnit = units === "imperial" ? "fahrenheit" : "celsius";
+  const windUnit = units === "imperial" ? "mph" : "ms";
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,surface_pressure,wind_speed_10m,wind_direction_10m,precipitation,weather_code&hourly=temperature_2m,precipitation_probability,weather_code&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max&temperature_unit=${tempUnit}&wind_speed_unit=${windUnit}&forecast_days=5&timezone=auto`;
+
+  const res = await fetchWithRetry(url, fetchImpl);
+  if (!res.ok) {
+    throw mapUpstreamStatus(res.status, await parseErrorBody(res));
+  }
+  const data = await res.json();
+  const cur = data.current || {};
+  const mapped = mapOpenMeteoWmo(Number(cur.weather_code ?? 0));
+
+  const hourlyTimes = data.hourly?.time || [];
+  const hourly = hourlyTimes.slice(0, 8).map((t, idx) => {
+    const w = mapOpenMeteoWmo(Number(data.hourly?.weather_code?.[idx] ?? 0));
+    return {
+      dt: Math.floor(new Date(t).getTime() / 1000) || Math.floor(Date.now() / 1000),
+      temp: Number(data.hourly?.temperature_2m?.[idx] ?? cur.temperature_2m ?? 0),
+      icon: w.icon,
+      condition: w.condition,
+      pop: Number(data.hourly?.precipitation_probability?.[idx] ?? 0) / 100,
+    };
+  });
+
+  const dailyTimes = data.daily?.time || [];
+  const daily = dailyTimes.slice(0, 5).map((t, idx) => {
+    const w = mapOpenMeteoWmo(Number(data.daily?.weather_code?.[idx] ?? 0));
+    return {
+      dt: Math.floor(new Date(t).getTime() / 1000) || Math.floor(Date.now() / 1000),
+      min: Number(data.daily?.temperature_2m_min?.[idx] ?? 0),
+      max: Number(data.daily?.temperature_2m_max?.[idx] ?? 0),
+      icon: w.icon,
+      condition: w.condition,
+      pop: Number(data.daily?.precipitation_probability_max?.[idx] ?? 0) / 100,
+    };
+  });
+
+  return {
+    location: {
+      name: `${lat}, ${lon}`,
+      country: "",
+      lat,
+      lon,
+      timezoneOffsetSeconds: Number(data.utc_offset_seconds ?? 0),
+    },
+    current: {
+      temp: Number(cur.temperature_2m ?? 0),
+      feelsLike: Number(cur.apparent_temperature ?? cur.temperature_2m ?? 0),
+      humidity: Number(cur.relative_humidity_2m ?? 0),
+      pressure: Number(cur.surface_pressure ?? 1013),
+      windSpeed: Number(cur.wind_speed_10m ?? 0),
+      windDeg: Number(cur.wind_direction_10m ?? 0),
+      visibilityMeters: 10000,
+      rain1hMm: Number(cur.precipitation ?? 0),
+      snow1hMm: 0,
+      condition: mapped.condition,
+      description: mapped.description,
+      icon: mapped.icon,
+      dt: Math.floor(Date.now() / 1000),
+    },
+    hourly,
+    daily,
+    meta: {
+      provider: "open-meteo",
+      fallback: true,
+      units,
+      stale: false,
+      cacheHit: false,
+    },
+  };
+}
+
 async function fetchWeatherPayload({
   apiKey,
   lat,
@@ -306,51 +389,68 @@ async function fetchWeatherPayload({
   const currentUrl = `https://api.openweathermap.org/data/2.5/weather?lat=${parsedLat}&lon=${parsedLon}&units=${units}&appid=${apiKey}`;
   const forecastUrl = `https://api.openweathermap.org/data/2.5/forecast?lat=${parsedLat}&lon=${parsedLon}&units=${units}&appid=${apiKey}`;
 
-  const payload = await openWeatherBreaker.execute(
-    async () => {
-      const [currentResponse, forecastResponse] = await Promise.all([
-        fetchWithRetry(currentUrl, fetchImpl),
-        fetchWithRetry(forecastUrl, fetchImpl),
-      ]);
+  let payload;
+  try {
+    payload = await openWeatherBreaker.execute(
+      async () => {
+        const [currentResponse, forecastResponse] = await Promise.all([
+          fetchWithRetry(currentUrl, fetchImpl),
+          fetchWithRetry(forecastUrl, fetchImpl),
+        ]);
 
-      if (!currentResponse.ok) {
-        throw mapUpstreamStatus(currentResponse.status, await parseErrorBody(currentResponse));
-      }
-      if (!forecastResponse.ok) {
-        throw mapUpstreamStatus(forecastResponse.status, await parseErrorBody(forecastResponse));
-      }
+        if (!currentResponse.ok) {
+          throw mapUpstreamStatus(currentResponse.status, await parseErrorBody(currentResponse));
+        }
+        if (!forecastResponse.ok) {
+          throw mapUpstreamStatus(forecastResponse.status, await parseErrorBody(forecastResponse));
+        }
 
-      const [currentData, forecastData] = await Promise.all([
-        currentResponse.json(),
-        forecastResponse.json(),
-      ]);
+        const [currentData, forecastData] = await Promise.all([
+          currentResponse.json(),
+          forecastResponse.json(),
+        ]);
 
-      const normalized = normalizeWeatherPayload(currentData, forecastData, units);
-      setCachedPayload(cacheKey, normalized);
-      return normalized;
-    },
-    (err) => {
-      const stale = weatherCache.getStale(cacheKey);
-      if (stale) {
-        logger.warn("serving_stale_weather_fallback", {
-          requestId,
-          lat: roundCoord(parsedLat),
-          lon: roundCoord(parsedLon),
-          reason: err?.message,
-        });
-        return {
-          ...stale,
-          meta: {
-            ...stale.meta,
+        const normalized = normalizeWeatherPayload(currentData, forecastData, units);
+        setCachedPayload(cacheKey, normalized);
+        return normalized;
+      },
+      (err) => {
+        const stale = weatherCache.getStale(cacheKey);
+        if (stale) {
+          logger.warn("serving_stale_weather_fallback", {
             requestId,
-            cacheHit: true,
-            stale: true,
-          },
-        };
-      }
-      return null;
-    },
-  );
+            lat: roundCoord(parsedLat),
+            lon: roundCoord(parsedLon),
+            reason: err?.message,
+          });
+          return {
+            ...stale,
+            meta: {
+              ...stale.meta,
+              requestId,
+              cacheHit: true,
+              stale: true,
+            },
+          };
+        }
+        return null;
+      },
+    );
+  } catch (openWeatherError) {
+    logger.warn("openweather_failed_attempting_open_meteo_fallback", {
+      requestId,
+      lat: roundCoord(parsedLat),
+      lon: roundCoord(parsedLon),
+      reason: openWeatherError?.message,
+    });
+    payload = await fetchOpenMeteoFallback({
+      lat: parsedLat,
+      lon: parsedLon,
+      units,
+      fetchImpl,
+    });
+    setCachedPayload(cacheKey, payload);
+  }
 
   // If payload was served fresh from breaker action or as fresh cache
   const isStale = Boolean(payload?.meta?.stale);
