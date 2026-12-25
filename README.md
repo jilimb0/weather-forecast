@@ -96,7 +96,7 @@ Production-ready weather application with a modern editorial-glass UI, Netlify F
 
 ### B2B Weather Anomaly Feed (`BA` & `C&TLab`)
 
-`GET /api/v2/b2b/anomaly?lat=41.7151&lon=44.8271`
+`GET /api/v2/b2b/anomaly?lat=41.7151&lon=44.8271` with header `X-API-Key: <B2B_API_KEY>`
 
 Returns deterministic integer basis-point (`bps`, `10000` scale) telemetry computed by `computeWeatherAnomalyBps` (`src/weather-service.js`) with 2-decimal coordinate rounding (`latRounded`, `lonRounded`):
 
@@ -118,7 +118,8 @@ Returns deterministic integer basis-point (`bps`, `10000` scale) telemetry compu
 ```
 
 - `weatherAnomalyFactorBps` is clamped to `6500..10000` (penalizing precipitation > 1.0 mm/h and wind > 8.0 m/s, each capped at 2,500 bps).
-- Shares coordinate validation (`400 INVALID_COORDINATE`), rate-limiting (`429`), circuit breaker (`502`), and `Cache-Control` headers with `/api/weather`.
+- Shares coordinate validation (`400 INVALID_COORDINATE`), rate-limiting (`429`), and circuit breaker (`502`) with `/api/weather`; responses are `Cache-Control: private`.
+- `401 INVALID_API_KEY` without the right key; `503 B2B_KEY_NOT_CONFIGURED` when the server has no `B2B_API_KEY`.
 
 ## Local development
 
@@ -148,10 +149,10 @@ pnpm start
 
 - Branch: `main`
 - Base directory: *(empty)*
-- Build command: `pnpm install --frozen-lockfile`
-- Publish directory: `.`
+- Build command: `node scripts/build-static.mjs` (set in `netlify.toml`; copies the files listed in `src/static-assets.js`)
+- Publish directory: `dist`
 - Functions directory: `netlify/functions`
-- Required env var: `OPENWEATHER_API_KEY`
+- Required env vars: `OPENWEATHER_API_KEY`; `B2B_API_KEY` for the B2B feed
 
 `netlify.toml` keeps `/api/weather` as the public route and rewrites to the function.
 
@@ -181,3 +182,4 @@ Architectural decisions follow the Agent-Optimized ADR protocol and are indexed 
 - [ADR-0001: Zero-Dependency Vanilla JS Runtime, OpenWeather Circuit Breaker & Stale-While-Revalidate Cache](.ai/adr/0001-openweather-circuit-breaker-and-stale-while-revalidate.md)
 - [ADR-0002: Forecast Normalization Pipeline (/weather + /forecast)](.ai/adr/0002-forecast-normalization-pipeline.md)
 - [ADR-0003: Unified Hono and Netlify Functions Runtime Architecture](.ai/adr/0003-hono-and-netlify-functions-runtime.md)
+- [ADR-0004: Public File Allow-List & B2B API Key](.ai/adr/0004-public-file-allow-list-and-b2b-api-key.md)

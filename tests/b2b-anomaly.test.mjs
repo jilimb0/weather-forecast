@@ -147,8 +147,10 @@ describe("GET /api/v2/b2b/anomaly", () => {
       };
     };
 
-    const app = createApp({ apiKey: "test-key", fetchImpl: mockFetch });
-    const response = await app.request("/api/v2/b2b/anomaly?lat=41.7151&lon=44.8271");
+    const app = createApp({ apiKey: "test-key", b2bApiKey: "b2b-key", fetchImpl: mockFetch });
+    const response = await app.request("/api/v2/b2b/anomaly?lat=41.7151&lon=44.8271", {
+      headers: { "x-api-key": "b2b-key" },
+    });
 
     expect(response.status).toBe(200);
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
@@ -169,6 +171,7 @@ describe("GET /api/v2/b2b/anomaly", () => {
   it("returns 400 for invalid or missing coordinates", async () => {
     const app = createApp({
       apiKey: "test-key",
+      b2bApiKey: "b2b-key",
       fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({}) }),
     });
 
@@ -179,7 +182,9 @@ describe("GET /api/v2/b2b/anomaly", () => {
       "lat=&lon=44.8",
       "lon=44.8",
     ]) {
-      const response = await app.request(`/api/v2/b2b/anomaly?${query}`);
+      const response = await app.request(`/api/v2/b2b/anomaly?${query}`, {
+        headers: { "x-api-key": "b2b-key" },
+      });
       expect(response.status).toBe(400);
       const body = await response.json();
       expect(body.code).toBe("INVALID_COORDINATE");

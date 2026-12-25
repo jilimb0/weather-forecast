@@ -15,6 +15,7 @@
   "files": {
     "includes": [
       "scripts/app.mjs",
+      "scripts/build-static.mjs",
       "scripts/switcher.js",
       "src/**/*.js",
       "netlify/**/*.js",

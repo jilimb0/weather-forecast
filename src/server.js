@@ -2,9 +2,12 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { Hono } = require("hono");
 const { serveStatic } = require("@hono/node-server/serve-static");
+const { getConnInfo } = require("@hono/node-server/conninfo");
 const { serve } = require("@hono/node-server");
 const Sentry = require("@sentry/node");
+const { isPublicAssetPath } = require("./static-assets");
 const {
+  assertB2bApiKey,
   computeWeatherAnomalyBps,
   fetchWeatherPayload,
   geocodeCity,
@@ -13,6 +16,12 @@ const {
 } = require("./weather-service");
 
 const WEATHER_CACHE_CONTROL = "public, max-age=60, stale-while-revalidate=240";
+const B2B_CACHE_CONTROL = "private, max-age=60";
+
+/** The socket address: X-Forwarded-For is set by the client and must not select the rate bucket. */
+function getClientIp(c) {
+  return c.env?.incoming ? getConnInfo(c).remote.address || "unknown" : "unknown";
+}
 
 function createEndpointHandler(execute, { cacheControl = null } = {}) {
   return async function endpointHandler(req, res) {
@@ -21,6 +30,7 @@ function createEndpointHandler(execute, { cacheControl = null } = {}) {
       try {
         const body = await execute({
           query: req.query || {},
+          providedKey: req.headers?.["x-api-key"],
           ipAddress: req.ip || "unknown",
           requestId,
         });
@@ -45,7 +55,8 @@ function createEndpointHandler(execute, { cacheControl = null } = {}) {
           lon: c.req.query("lon"),
           q: c.req.query("q"),
         },
-        ipAddress: c.req.header("x-forwarded-for")?.split(",")?.[0]?.trim() || "unknown",
+        providedKey: c.req.header("x-api-key"),
+        ipAddress: getClientIp(c),
         requestId,
       });
       if (cacheControl) {
@@ -75,19 +86,21 @@ function createWeatherHandler({ apiKey, fetchImpl = fetch } = {}) {
 }
 
 function createGeocodeHandler({ apiKey, fetchImpl = fetch } = {}) {
-  return createEndpointHandler(async ({ query, requestId }) => {
+  return createEndpointHandler(async ({ query, ipAddress, requestId }) => {
     const results = await geocodeCity({
       apiKey,
       query: query.q,
       fetchImpl,
+      ipAddress,
     });
     return { results, requestId };
   });
 }
 
-function createB2bAnomalyHandler({ apiKey, fetchImpl = fetch } = {}) {
+function createB2bAnomalyHandler({ apiKey, b2bApiKey, fetchImpl = fetch } = {}) {
   return createEndpointHandler(
-    async ({ query, ipAddress, requestId }) => {
+    async ({ query, providedKey, ipAddress, requestId }) => {
+      assertB2bApiKey(b2bApiKey, providedKey);
       const payload = await fetchWeatherPayload({
         apiKey,
         lat: query.lat,
@@ -98,11 +111,11 @@ function createB2bAnomalyHandler({ apiKey, fetchImpl = fetch } = {}) {
       });
       return computeWeatherAnomalyBps(payload);
     },
-    { cacheControl: WEATHER_CACHE_CONTROL },
+    { cacheControl: B2B_CACHE_CONTROL },
   );
 }
 
-function createApp({ apiKey, fetchImpl = fetch, liveReloadMiddleware = null } = {}) {
+function createApp({ apiKey, b2bApiKey, fetchImpl = fetch, liveReloadMiddleware = null } = {}) {
   const app = new Hono();
 
   if (process.env.SENTRY_DSN) {
@@ -168,7 +181,7 @@ function createApp({ apiKey, fetchImpl = fetch, liveReloadMiddleware = null } = 
 
   const weatherHandler = createWeatherHandler({ apiKey, fetchImpl });
   const geocodeHandler = createGeocodeHandler({ apiKey, fetchImpl });
-  const b2bAnomalyHandler = createB2bAnomalyHandler({ apiKey, fetchImpl });
+  const b2bAnomalyHandler = createB2bAnomalyHandler({ apiKey, b2bApiKey, fetchImpl });
 
   app.get("/api/weather", (c) => weatherHandler(c));
   app.get("/api/geocode", (c) => geocodeHandler(c));
@@ -191,7 +204,8 @@ function createApp({ apiKey, fetchImpl = fetch, liveReloadMiddleware = null } = 
   app.get("/index.html", (c) => c.html(getIndexHtml()));
 
   const staticRoot = path.relative(process.cwd(), path.join(__dirname, "..")) || "./";
-  app.use("/*", serveStatic({ root: staticRoot }));
+  const serveSiteFile = serveStatic({ root: staticRoot });
+  app.use("/*", (c, next) => (isPublicAssetPath(c.req.path) ? serveSiteFile(c, next) : next()));
 
   app.listen = (port, callback) => serve({ fetch: app.fetch, port }, callback);
 

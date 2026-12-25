@@ -16,6 +16,7 @@
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `OPENWEATHER_API_KEY` | Yes | OpenWeather API key |
+| `B2B_API_KEY` | For the B2B feed | Shared key expected in `X-API-Key` on `/api/v2/b2b/*`; when unset the feed answers `503` |
 | `PORT` | No | Server port (default: 3000) |
 | `SENTRY_DSN` | No | Sentry error tracking DSN |
 | `LOG_LEVEL` | No | Logger level (debug/info/warn/error) |
@@ -38,7 +39,7 @@ docker compose up -d
 ```
 
 ### Netlify production
-Set `OPENWEATHER_API_KEY` and `SENTRY_DSN` in Netlify dashboard environment variables. Deploy from `main` branch with build command `pnpm install --frozen-lockfile` and publish directory `.`.
+Set `OPENWEATHER_API_KEY`, `B2B_API_KEY` and `SENTRY_DSN` in Netlify dashboard environment variables. Deploy from `main` branch with build command `node scripts/build-static.mjs` and publish directory `dist` (both set in `netlify.toml`).
 
 ## Monitoring
 
@@ -61,7 +62,7 @@ Set `OPENWEATHER_API_KEY` and `SENTRY_DSN` in Netlify dashboard environment vari
 4. If using Netlify, check function logs in Netlify dashboard
 
 ### Rate limiting & Cache
-- Local server: 60 requests/minute per IP (in-memory)
+- 60 requests/minute per IP, in memory: per process on the local server, per function instance on Netlify
 - Resilient Cache: 5 min fresh TTL, 24-hour stale fallback
 - Geocoding Cache: 24-hour TTL with 7-day stale fallback
 - Clear in-memory cache by restarting the server

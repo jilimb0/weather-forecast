@@ -1,4 +1,5 @@
 const {
+  assertB2bApiKey,
   computeWeatherAnomalyBps,
   fetchWeatherPayload,
   mapApiError,
@@ -15,6 +16,11 @@ exports.handler = async (event) => {
     "unknown";
 
   try {
+    assertB2bApiKey(
+      process.env.B2B_API_KEY,
+      event.headers?.["x-api-key"] || event.headers?.["X-API-Key"],
+    );
+
     const { lat, lon } = event.queryStringParameters || {};
 
     const payload = await fetchWeatherPayload({
@@ -30,7 +36,7 @@ exports.handler = async (event) => {
       statusCode: 200,
       headers: {
         "Content-Type": "application/json",
-        "Cache-Control": "public, max-age=60, stale-while-revalidate=240",
+        "Cache-Control": "private, max-age=60",
       },
       body: JSON.stringify(computeWeatherAnomalyBps(payload)),
     };

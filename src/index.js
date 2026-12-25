@@ -15,6 +15,7 @@ if (isLocal) {
 
 const app = createApp({
   apiKey,
+  b2bApiKey: process.env.B2B_API_KEY,
   liveReloadMiddleware: liveReload?.middleware || null,
 });
 

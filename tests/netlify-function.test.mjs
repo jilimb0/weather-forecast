@@ -8,6 +8,7 @@ const { handler: b2bAnomalyHandler } = require("../netlify/functions/b2b-anomaly
 
 const originalFetch = global.fetch;
 const originalApiKey = process.env.OPENWEATHER_API_KEY;
+const originalB2bApiKey = process.env.B2B_API_KEY;
 
 function createForecastList() {
   const base = 1776242748;
@@ -26,11 +27,14 @@ function createForecastList() {
 
 beforeEach(() => {
   process.env.OPENWEATHER_API_KEY = "test-key";
+  process.env.B2B_API_KEY = "b2b-key";
 });
 
 afterEach(() => {
   global.fetch = originalFetch;
   process.env.OPENWEATHER_API_KEY = originalApiKey;
+  if (originalB2bApiKey === undefined) delete process.env.B2B_API_KEY;
+  else process.env.B2B_API_KEY = originalB2bApiKey;
 });
 
 describe("netlify weather function", () => {
@@ -130,7 +134,7 @@ describe("netlify b2b-anomaly function", () => {
 
     const response = await b2bAnomalyHandler({
       queryStringParameters: { lat: "41.7", lon: "44.8" },
-      headers: {},
+      headers: { "x-api-key": "b2b-key" },
     });
     const payload = JSON.parse(response.body);
 

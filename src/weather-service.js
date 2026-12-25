@@ -1,3 +1,4 @@
+const { createHash, timingSafeEqual } = require("node:crypto");
 const logger = require("./logger");
 const { ResilientCache } = require("./cache");
 const { CircuitBreaker } = require("./circuit-breaker");
@@ -5,6 +6,7 @@ const { CircuitBreaker } = require("./circuit-breaker");
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const RATE_WINDOW_MS = 60 * 1000;
 const RATE_MAX_REQUESTS = 60;
+const MAX_RATE_BUCKETS = 10_000;
 const FETCH_TIMEOUT_MS = 7000;
 const MAX_RETRIES = 2;
 
@@ -78,6 +80,36 @@ function setCachedPayload(key, payload) {
   weatherCache.set(key, payload);
 }
 
+/** Drops expired buckets and, if none expired, the oldest one, so the Map stays bounded. */
+function pruneRateBuckets(now) {
+  for (const [ipAddress, bucket] of requestBuckets) {
+    if (now > bucket.resetAt) requestBuckets.delete(ipAddress);
+  }
+  if (requestBuckets.size >= MAX_RATE_BUCKETS) {
+    requestBuckets.delete(requestBuckets.keys().next().value);
+  }
+}
+
+function sha256(value) {
+  return createHash("sha256").update(value).digest();
+}
+
+/** Guards `/api/v2/b2b/*`. Fails closed when the server has no key configured. */
+function assertB2bApiKey(expectedKey, providedKey) {
+  if (!expectedKey) {
+    const err = new Error("B2B API is not configured");
+    err.statusCode = 503;
+    err.code = "B2B_KEY_NOT_CONFIGURED";
+    throw err;
+  }
+  if (!timingSafeEqual(sha256(expectedKey), sha256(String(providedKey ?? "")))) {
+    const err = new Error("Missing or invalid X-API-Key");
+    err.statusCode = 401;
+    err.code = "INVALID_API_KEY";
+    throw err;
+  }
+}
+
 function enforceRateLimit(ipAddress = "unknown") {
   const now = Date.now();
   const bucket = requestBuckets.get(ipAddress) || { count: 0, resetAt: now + RATE_WINDOW_MS };
@@ -88,6 +120,9 @@ function enforceRateLimit(ipAddress = "unknown") {
   }
 
   bucket.count += 1;
+  if (!requestBuckets.has(ipAddress) && requestBuckets.size >= MAX_RATE_BUCKETS) {
+    pruneRateBuckets(now);
+  }
   requestBuckets.set(ipAddress, bucket);
 
   if (bucket.count > RATE_MAX_REQUESTS) {
@@ -474,7 +509,7 @@ async function fetchWeatherPayload({
   };
 }
 
-async function geocodeCity({ apiKey, query, fetchImpl = fetch }) {
+async function geocodeCity({ apiKey, query, fetchImpl = fetch, ipAddress = "unknown" }) {
   if (!apiKey) {
     const err = new Error("Server missing OpenWeather API key");
     err.statusCode = 500;
@@ -494,6 +529,8 @@ async function geocodeCity({ apiKey, query, fetchImpl = fetch }) {
   if (cached) {
     return cached;
   }
+
+  enforceRateLimit(ipAddress);
 
   const url = `https://api.openweathermap.org/geo/1.0/direct?q=${encodeURIComponent(query.trim())}&limit=5&appid=${apiKey}`;
   const results = await openWeatherBreaker.execute(
@@ -614,6 +651,9 @@ function mapApiError(error, requestId) {
 }
 
 module.exports = {
+  MAX_RATE_BUCKETS,
+  requestBuckets,
+  assertB2bApiKey,
   CACHE_TTL_MS,
   openWeatherBreaker,
   weatherCache,
