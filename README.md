@@ -154,7 +154,7 @@ pnpm start
 - Functions directory: `netlify/functions`
 - Required env vars: `OPENWEATHER_API_KEY`; `B2B_API_KEY` for the B2B feed
 
-`netlify.toml` keeps `/api/weather` as the public route and rewrites to the function.
+Each function sets its public route itself (`path` in `netlify/functions/*.mjs`). All functions share one budget of upstream calls, see ADR-0005.
 
 ## Security and ops notes
 
@@ -183,3 +183,4 @@ Architectural decisions follow the Agent-Optimized ADR protocol and are indexed 
 - [ADR-0002: Forecast Normalization Pipeline (/weather + /forecast)](.ai/adr/0002-forecast-normalization-pipeline.md)
 - [ADR-0003: Unified Hono and Netlify Functions Runtime Architecture](.ai/adr/0003-hono-and-netlify-functions-runtime.md)
 - [ADR-0004: Public File Allow-List & B2B API Key](.ai/adr/0004-public-file-allow-list-and-b2b-api-key.md)
+- [ADR-0005: Site-Wide Upstream Budget in Netlify Blobs](.ai/adr/0005-site-wide-upstream-budget.md)

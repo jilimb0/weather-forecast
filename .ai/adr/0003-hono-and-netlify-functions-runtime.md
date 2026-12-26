@@ -38,4 +38,4 @@ The application runs in two target environments: local/container development (No
 
 ## Verification Gate
 - **Check Command:** `pnpm test && pnpm lint`
-- **Code Anchors:** `src/server.js`, `src/index.js`, `netlify/functions/weather.js`, `netlify/functions/geocode.js`, `tests/server.test.mjs`
+- **Code Anchors:** `src/server.js`, `src/index.js`, `src/netlify-handlers.js`, `netlify/functions/*.mjs`, `tests/server.test.mjs`

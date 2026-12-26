@@ -63,6 +63,9 @@ Set `OPENWEATHER_API_KEY`, `B2B_API_KEY` and `SENTRY_DSN` in Netlify dashboard e
 
 ### Rate limiting & Cache
 - 60 requests/minute per IP, in memory: per process on the local server, per function instance on Netlify
+- Netlify only: 60 requests/minute per IP for the whole site (`rateLimit` in `netlify/functions/*.mjs`)
+- Netlify only: a site-wide budget of upstream calls per minute and per day (`LIMITS` in `src/upstream-budget.js`, ADR-0005). `429 UPSTREAM_BUDGET_EXHAUSTED` means it is spent; the counters are in the Blobs store `upstream-budget`
+- `shared_budget_unavailable_counting_per_instance` in the function logs: Blobs does not answer, so the limit is not shared at the moment
 - Resilient Cache: 5 min fresh TTL, 24-hour stale fallback
 - Geocoding Cache: 24-hour TTL with 7-day stale fallback
 - Clear in-memory cache by restarting the server

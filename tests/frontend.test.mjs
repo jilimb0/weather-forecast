@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -89,6 +90,10 @@ function createDom() {
   };
 }
 
+/** Local time of UTC+4 without an offset, as Open-Meteo sends it. */
+const localHour = (hoursAhead) =>
+  `${new Date(Date.now() + (4 + hoursAhead) * 3_600_000).toISOString().slice(0, 13)}:00`;
+
 let domNodes;
 
 beforeEach(() => {
@@ -125,5 +130,48 @@ describe("frontend app", () => {
 
     expect(document.getElementById("status-banner").textContent).toContain("Offline fallback");
     expect(document.getElementById("hero-location").textContent).toContain("Tbilisi");
+  });
+
+  it("shows a clear message for the host's plain text 429", async () => {
+    const module = await import("../scripts/app.mjs");
+    global.fetch = vi.fn(async () => new Response("rate limited", { status: 429 }));
+
+    await module.loadWeather({ lat: 0, lon: 0 }, domNodes);
+    expect(document.getElementById("status-banner").textContent).toContain("Too many requests");
+
+    localStorage.setItem("weather_last_payload", JSON.stringify(payload));
+    await module.loadWeather({ lat: 0, lon: 0 }, domNodes);
+    expect(document.getElementById("hero-location").textContent).toContain("Tbilisi");
+  });
+
+  it("renders the Open-Meteo fallback of the server", async () => {
+    const { fetchWeatherPayload } = createRequire(import.meta.url)("../src/weather-service");
+    const day = new Date().toISOString().slice(0, 10);
+    const fallback = await fetchWeatherPayload({
+      apiKey: "k",
+      lat: 12.34,
+      lon: 56.78,
+      fetchImpl: async (url) =>
+        url.includes("openweathermap")
+          ? { ok: false, status: 503, json: async () => ({}) }
+          : {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                utc_offset_seconds: 14400,
+                current: { temperature_2m: 9, wind_speed_10m: 2, weather_code: 0 },
+                hourly: { time: Array.from({ length: 48 }, (_, i) => localHour(i)) },
+                daily: { time: [day], temperature_2m_max: [12], temperature_2m_min: [4] },
+              }),
+            },
+    });
+    const module = await import("../scripts/app.mjs");
+    module.renderPayload(fallback, {}, domNodes);
+
+    expect(document.getElementById("hero-temp").textContent).toContain("9");
+    expect(document.getElementById("hourly-list").children.length).toBe(8);
+    expect(document.getElementById("daily-list").textContent).toContain("12");
+    expect(document.getElementById("metrics-grid").textContent).toContain("2 m/s");
+    expect(document.getElementById("app").textContent).not.toMatch(/NaN|undefined|Invalid/);
   });
 });

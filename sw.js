@@ -1,4 +1,4 @@
-const SHELL_CACHE = "weather-shell-v2";
+const SHELL_CACHE = "weather-shell-v3";
 const API_CACHE = "weather-api-v2";
 const SHELL_ASSETS = [
   "/",

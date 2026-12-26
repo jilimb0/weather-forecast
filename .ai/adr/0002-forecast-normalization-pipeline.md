@@ -3,7 +3,7 @@
 **Status:** Accepted  
 **Date:** 2026-10-30  
 **Deciders:** Core Engineering Team  
-**Applies-To:** `src/weather-service.js`, `netlify/functions/weather.js`, `tests/**`  
+**Applies-To:** `src/weather-service.js`, `src/netlify-handlers.js`, `tests/**`  
 **Supersedes:** None  
 **Overrides-Global:** None  
 
