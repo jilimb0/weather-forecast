@@ -3,24 +3,6 @@
   publish = "dist"
   functions = "netlify/functions"
 
-[[redirects]]
-  from = "/api/weather"
-  to = "/.netlify/functions/weather"
-  status = 200
-  force = true
-
-[[redirects]]
-  from = "/api/geocode"
-  to = "/.netlify/functions/geocode"
-  status = 200
-  force = true
-
-[[redirects]]
-  from = "/api/v2/b2b/anomaly"
-  to = "/.netlify/functions/b2b-anomaly"
-  status = 200
-  force = true
-
 [[headers]]
   for = "/*"
   [headers.values]

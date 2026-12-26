@@ -2,9 +2,7 @@ import { createRequire } from "node:module";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const require = createRequire(import.meta.url);
-const { handler: weatherHandler } = require("../netlify/functions/weather");
-const { handler: geocodeHandler } = require("../netlify/functions/geocode");
-const { handler: b2bAnomalyHandler } = require("../netlify/functions/b2b-anomaly");
+const { weatherHandler, geocodeHandler, b2bAnomalyHandler } = require("../src/netlify-handlers");
 
 const originalFetch = global.fetch;
 const originalApiKey = process.env.OPENWEATHER_API_KEY;
@@ -196,5 +194,17 @@ describe("open-meteo fallback", () => {
     expect(payload.current.temp).toBe(16.5);
     expect(payload.meta.provider).toBe("open-meteo");
     expect(payload.meta.fallback).toBe(true);
+    // The v2 contract the page renders (ADR-0002).
+    expect(payload.location.timezone).toBe(14400);
+    expect(payload.current).toMatchObject({
+      wind: { speed: 3.4, deg: 190 },
+      precipitationMmPerHour: 0.4,
+      visibility: 10000,
+    });
+    expect(payload.daily[0].temp).toEqual({ min: 10, max: 18, day: 14 });
+    expect(new Date((payload.daily[0].dt + 14400) * 1000).toISOString()).toBe(
+      "2026-12-20T12:00:00.000Z",
+    );
+    expect(Date.parse(payload.meta.fetchedAt)).not.toBeNaN();
   });
 });

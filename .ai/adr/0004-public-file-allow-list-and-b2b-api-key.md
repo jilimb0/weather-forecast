@@ -23,7 +23,7 @@ In the context of the public site and the internal B2B feed, facing a publish ro
 
 ## Consequences & Trade-offs
 - **Positive:** Sources and repository files are no longer downloadable; the B2B feed cannot be used without the key.
-- **Negative / Cost:** The rate limiter and cache are still per instance on Netlify. A limit shared by all instances needs Netlify `rateLimit` (functions with an exported `config`) or an external store.
+- **Negative / Cost:** The cache and the first per-address limiter are still per instance on Netlify. The shared limit is in ADR-0005.
 
 ## Verification Gate
 - **Check Command:** `pnpm test && pnpm lint`

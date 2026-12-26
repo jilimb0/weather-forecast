@@ -171,9 +171,22 @@ export function renderPayload(payload, options = {}, dom = nodes) {
   }
 }
 
+/** An error answer may be not JSON: the host's own 429 is plain text. */
+async function readBody(response) {
+  try {
+    return await response.json();
+  } catch (_error) {
+    throw new Error(
+      response.status === 429
+        ? "Too many requests. Please retry in a minute."
+        : `Unexpected response (${response.status})`,
+    );
+  }
+}
+
 async function fetchWeather(lat, lon) {
   const response = await fetch(`/api/weather?lat=${lat}&lon=${lon}`);
-  const body = await response.json();
+  const body = await readBody(response);
   if (!response.ok) {
     const error = new Error(body.error || `Request failed (${response.status})`);
     error.code = body.code;
@@ -184,7 +197,7 @@ async function fetchWeather(lat, lon) {
 
 async function fetchCityResults(query) {
   const response = await fetch(`/api/geocode?q=${encodeURIComponent(query)}`);
-  const body = await response.json();
+  const body = await readBody(response);
   if (!response.ok) throw new Error(body.error || "City search failed");
   return body.results || [];
 }

@@ -2,6 +2,7 @@ const { createHash, timingSafeEqual } = require("node:crypto");
 const logger = require("./logger");
 const { ResilientCache } = require("./cache");
 const { CircuitBreaker } = require("./circuit-breaker");
+const { UNLIMITED_BUDGET } = require("./upstream-budget");
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const RATE_WINDOW_MS = 60 * 1000;
@@ -143,7 +144,8 @@ async function fetchWithTimeout(url, fetchImpl, timeoutMs = FETCH_TIMEOUT_MS) {
   }
 }
 
-async function fetchWithRetry(url, fetchImpl, maxRetries = MAX_RETRIES) {
+/** The caller has reserved the first attempt; `reserveRetry` reserves each further one. */
+async function fetchWithRetry(url, fetchImpl, reserveRetry, maxRetries = MAX_RETRIES) {
   let lastError;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
     try {
@@ -156,6 +158,7 @@ async function fetchWithRetry(url, fetchImpl, maxRetries = MAX_RETRIES) {
       const expDelay = Math.min(maxDelayMs, baseDelayMs * 2 ** attempt);
       const jitterMs = Math.floor(Math.random() * expDelay);
       await new Promise((resolve) => setTimeout(resolve, jitterMs));
+      await reserveRetry();
     }
   }
 
@@ -314,12 +317,14 @@ function mapOpenMeteoWmo(code) {
   return { condition: "Clouds", description: "cloudy", icon: "04d" };
 }
 
-async function fetchOpenMeteoFallback({ lat, lon, units, fetchImpl }) {
+async function fetchOpenMeteoFallback({ lat, lon, units, fetchImpl, upstreamBudget }) {
   const tempUnit = units === "imperial" ? "fahrenheit" : "celsius";
   const windUnit = units === "imperial" ? "mph" : "ms";
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,surface_pressure,wind_speed_10m,wind_direction_10m,precipitation,weather_code&hourly=temperature_2m,precipitation_probability,weather_code&daily=temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max&temperature_unit=${tempUnit}&wind_speed_unit=${windUnit}&forecast_days=5&timezone=auto`;
 
-  const res = await fetchWithRetry(url, fetchImpl);
+  const reserve = () => upstreamBudget.spend("open-meteo", 1);
+  await reserve();
+  const res = await fetchWithRetry(url, fetchImpl, reserve);
   if (!res.ok) {
     throw mapUpstreamStatus(res.status, await parseErrorBody(res));
   }
@@ -327,62 +332,71 @@ async function fetchOpenMeteoFallback({ lat, lon, units, fetchImpl }) {
   const cur = data.current || {};
   const mapped = mapOpenMeteoWmo(Number(cur.weather_code ?? 0));
 
-  const hourlyTimes = data.hourly?.time || [];
-  const hourly = hourlyTimes.slice(0, 8).map((t, idx) => {
-    const w = mapOpenMeteoWmo(Number(data.hourly?.weather_code?.[idx] ?? 0));
-    return {
-      dt: Math.floor(new Date(t).getTime() / 1000) || Math.floor(Date.now() / 1000),
-      temp: Number(data.hourly?.temperature_2m?.[idx] ?? cur.temperature_2m ?? 0),
-      icon: w.icon,
-      condition: w.condition,
-      pop: Number(data.hourly?.precipitation_probability?.[idx] ?? 0) / 100,
-    };
-  });
+  const timezone = Number(data.utc_offset_seconds ?? 0);
+  // Open-Meteo sends local times without an offset.
+  const toUnix = (localTime) => Date.parse(`${localTime}Z`) / 1000 - timezone;
+  const nowSec = Math.floor(Date.now() / 1000);
 
-  const dailyTimes = data.daily?.time || [];
-  const daily = dailyTimes.slice(0, 5).map((t, idx) => {
-    const w = mapOpenMeteoWmo(Number(data.daily?.weather_code?.[idx] ?? 0));
+  // Every third hour from now, like the OpenWeather forecast.
+  const hourly = (data.hourly?.time || [])
+    .map((time, idx) => ({ dt: toUnix(time), idx }))
+    .filter(({ dt }) => dt > nowSec - 3600)
+    .filter((_entry, position) => position % 3 === 0)
+    .slice(0, 8)
+    .map(({ dt, idx }) => {
+      const w = mapOpenMeteoWmo(Number(data.hourly.weather_code?.[idx] ?? 0));
+      const temp = Number(data.hourly.temperature_2m?.[idx] ?? cur.temperature_2m ?? 0);
+      return {
+        dt,
+        temp,
+        feelsLike: temp,
+        condition: w.condition,
+        icon: w.icon,
+        pop: Number(data.hourly.precipitation_probability?.[idx] ?? 0) / 100,
+      };
+    });
+
+  const daily = (data.daily?.time || []).slice(0, 5).map((date, idx) => {
+    const w = mapOpenMeteoWmo(Number(data.daily.weather_code?.[idx] ?? 0));
+    const min = Number(data.daily.temperature_2m_min?.[idx] ?? 0);
+    const max = Number(data.daily.temperature_2m_max?.[idx] ?? 0);
+    const day = (min + max) / 2;
     return {
-      dt: Math.floor(new Date(t).getTime() / 1000) || Math.floor(Date.now() / 1000),
-      min: Number(data.daily?.temperature_2m_min?.[idx] ?? 0),
-      max: Number(data.daily?.temperature_2m_max?.[idx] ?? 0),
-      icon: w.icon,
+      dt: toUnix(`${date}T12:00`),
+      temp: { min, max, day },
+      feelsLike: day,
       condition: w.condition,
-      pop: Number(data.daily?.precipitation_probability_max?.[idx] ?? 0) / 100,
+      icon: w.icon,
+      pop: Number(data.daily.precipitation_probability_max?.[idx] ?? 0) / 100,
     };
   });
 
   return {
-    location: {
-      name: `${lat}, ${lon}`,
-      country: "",
-      lat,
-      lon,
-      timezoneOffsetSeconds: Number(data.utc_offset_seconds ?? 0),
-    },
+    location: { name: `${lat}, ${lon}`, country: "", timezone, lat, lon },
     current: {
+      dt: nowSec,
       temp: Number(cur.temperature_2m ?? 0),
       feelsLike: Number(cur.apparent_temperature ?? cur.temperature_2m ?? 0),
       humidity: Number(cur.relative_humidity_2m ?? 0),
+      wind: {
+        speed: Number(cur.wind_speed_10m ?? 0),
+        deg: Number(cur.wind_direction_10m ?? 0),
+      },
+      precipitationMmPerHour: Number(cur.precipitation ?? 0),
       pressure: Number(cur.surface_pressure ?? 1013),
-      windSpeed: Number(cur.wind_speed_10m ?? 0),
-      windDeg: Number(cur.wind_direction_10m ?? 0),
-      visibilityMeters: 10000,
-      rain1hMm: Number(cur.precipitation ?? 0),
-      snow1hMm: 0,
+      visibility: 10000,
       condition: mapped.condition,
-      description: mapped.description,
       icon: mapped.icon,
-      dt: Math.floor(Date.now() / 1000),
     },
     hourly,
     daily,
     meta: {
+      fetchedAt: new Date().toISOString(),
+      source: "open-meteo",
       provider: "open-meteo",
       fallback: true,
       units,
-      stale: false,
-      cacheHit: false,
+      cacheTtlSec: CACHE_TTL_MS / 1000,
     },
   };
 }
@@ -395,6 +409,7 @@ async function fetchWeatherPayload({
   ipAddress = "unknown",
   requestId = randomId(),
   units = "metric",
+  upstreamBudget = UNLIMITED_BUDGET,
 }) {
   enforceRateLimit(ipAddress);
 
@@ -428,9 +443,11 @@ async function fetchWeatherPayload({
   try {
     payload = await openWeatherBreaker.execute(
       async () => {
+        const reserveRetry = () => upstreamBudget.spend("openweather", 1);
+        await upstreamBudget.spend("openweather", 2);
         const [currentResponse, forecastResponse] = await Promise.all([
-          fetchWithRetry(currentUrl, fetchImpl),
-          fetchWithRetry(forecastUrl, fetchImpl),
+          fetchWithRetry(currentUrl, fetchImpl, reserveRetry),
+          fetchWithRetry(forecastUrl, fetchImpl, reserveRetry),
         ]);
 
         if (!currentResponse.ok) {
@@ -483,6 +500,7 @@ async function fetchWeatherPayload({
       lon: parsedLon,
       units,
       fetchImpl,
+      upstreamBudget,
     });
     setCachedPayload(cacheKey, payload);
   }
@@ -509,7 +527,13 @@ async function fetchWeatherPayload({
   };
 }
 
-async function geocodeCity({ apiKey, query, fetchImpl = fetch, ipAddress = "unknown" }) {
+async function geocodeCity({
+  apiKey,
+  query,
+  fetchImpl = fetch,
+  ipAddress = "unknown",
+  upstreamBudget = UNLIMITED_BUDGET,
+}) {
   if (!apiKey) {
     const err = new Error("Server missing OpenWeather API key");
     err.statusCode = 500;
@@ -535,7 +559,9 @@ async function geocodeCity({ apiKey, query, fetchImpl = fetch, ipAddress = "unkn
   const url = `https://api.openweathermap.org/geo/1.0/direct?q=${encodeURIComponent(query.trim())}&limit=5&appid=${apiKey}`;
   const results = await openWeatherBreaker.execute(
     async () => {
-      const response = await fetchWithRetry(url, fetchImpl);
+      const reserve = () => upstreamBudget.spend("openweather", 1);
+      await reserve();
+      const response = await fetchWithRetry(url, fetchImpl, reserve);
       if (!response.ok) {
         throw mapUpstreamStatus(response.status, await parseErrorBody(response));
       }

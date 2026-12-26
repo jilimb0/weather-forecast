@@ -47,7 +47,7 @@ class CircuitBreaker {
       this.onSuccess();
       return result;
     } catch (error) {
-      this.onFailure(error);
+      if (error?.isUpstreamFailure !== false) this.onFailure(error);
       if (typeof fallback === "function") {
         const fbResult = await fallback(error);
         if (fbResult !== null && fbResult !== undefined) {

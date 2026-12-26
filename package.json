@@ -21,6 +21,7 @@
   "license": "UNLICENSED",
   "dependencies": {
     "@hono/node-server": "^1.18.2",
+    "@netlify/blobs": "^11.1.15",
     "@sentry/node": "^10.62.0",
     "dotenv": "^17.4.2",
     "hono": "^4.9.1"

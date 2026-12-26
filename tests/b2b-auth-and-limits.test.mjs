@@ -10,8 +10,7 @@ const {
   requestBuckets,
   weatherCache,
 } = require("../src/weather-service");
-const { handler: b2bAnomalyHandler } = require("../netlify/functions/b2b-anomaly");
-const { handler: geocodeHandler } = require("../netlify/functions/geocode");
+const { b2bAnomalyHandler, geocodeHandler } = require("../src/netlify-handlers");
 
 const KEY = "b2b-test-key";
 const ANOMALY_URL = "/api/v2/b2b/anomaly?lat=41.7&lon=44.8";
